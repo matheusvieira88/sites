@@ -103,11 +103,13 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .hero__inner img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;user-select:none;-webkit-user-drag:none}
 .hero__cut{filter:grayscale(1) contrast(1.08) brightness(1.03)}
 .hero__full{clip-path:circle(0px at 50% 30%);border-radius:18px}
-.hero__hud{position:absolute;z-index:4;left:0;top:0;width:0;height:0;pointer-events:none;color:var(--ink)}
-.hud__ring{position:absolute;left:0;top:0;transform:translate(-50%,-50%);overflow:visible}
-.hud__tag{position:absolute;white-space:nowrap;font-size:11.5px;transform:translateX(-50%);display:flex;gap:8px;align-items:center;background:var(--hero);padding:3px 7px;border-radius:4px}
-.hud__tag--top{bottom:calc(var(--r) + 14px)}
-.hud__tag--bot{top:calc(var(--r) + 14px)}
+.hero__hud{position:absolute;z-index:4;right:var(--gx-r);top:clamp(70px,10svh,110px);display:grid;gap:6px;justify-items:end;pointer-events:none;color:var(--ink)}
+.hud__tag{white-space:nowrap;font-size:11.5px;display:flex;gap:8px;align-items:center;background:var(--hero);padding:3px 7px;border-radius:4px}
+.hero__smoke{position:absolute;inset:0;width:100%;height:100%;border-radius:18px;pointer-events:none}
+.has-smoke .hero__full{opacity:0}
+.hero__ring{position:absolute;z-index:3;left:0;top:0;overflow:visible;pointer-events:none;opacity:0;will-change:transform,opacity}
+.hero__photo{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+@media (max-width:899px){.hero__hud{top:clamp(64px,9svh,96px)}.hud__tag{font-size:10px;padding:2px 6px}}
 .rec{width:8px;height:8px;border-radius:50%;background:var(--rec);animation:blink 1.2s infinite}
 @keyframes blink{0%,55%{opacity:1}56%,100%{opacity:.15}}
 
@@ -282,8 +284,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
       <img class="hero__full" id="full" src="img/lucas-full.webp" alt="Missel segurando uma câmera Sony Alpha 7R, sorrindo">
     </div>
   </div>
+  <svg class="hero__ring" id="ring" width="10" height="10" aria-hidden="true"></svg>
   <div class="hero__hud" id="hud" aria-hidden="true">
-    <svg class="hud__ring" id="hudRing" width="10" height="10"></svg>
     <div class="hud__tag hud__tag--top mono"><span class="rec"></span><span>REC</span><span id="tc">00:00:00:00</span></div>
     <div class="hud__tag hud__tag--bot mono"><span>f/2.8</span><span>1/50</span><span>ISO 800</span></div>
   </div>
@@ -478,46 +480,146 @@ class Topo{
 }
 const topos=$$('canvas.topo').map(cv=>new Topo(cv,cv.dataset.topo==='light'?'#e4e6d9':'#363b25',cv.dataset.topo==='light'?2.2:2.6));
 
-/* ---------- HERO lens ---------- */
-const hero=$('#topo'),photo=$('#photo'),inner=$('#photoInner'),full=$('#full'),hud=$('#hud'),ring=$('#hudRing'),giant=$('#giant');
-const L={mx:0,my:0,x:0,y:0,r:0,p:0,user:false,t0:performance.now()};
+/* ---------- HERO fumaça que vira lente (WebGL) ----------
+   mouse andando = rastro de fumaça; mouse parado = a fumaça se junta numa lente; voltou a andar = a lente se desfaz em fumaça.
+   celular: dedo parado na foto = lente; sem toque, o rastro automático passeia e descansa no rosto como lente. */
+const hero=$('#topo'),photo=$('#photo'),inner=$('#photoInner'),full=$('#full'),hud=$('#hud'),giant=$('#giant'),ring=$('#ring');
+const L={mx:0,my:0,x:0,y:0,px:0,py:0,r:0,p:0,user:false,down:false,touchT:0,t0:performance.now(),last:performance.now(),
+  ax:0,ay:0,moveT:0,k:0,at:0,ac:0};
+const STILL=170,JITTER=6,FORM=.62,MELT=.42; // ms parado pra virar lente; px de tremida tolerada; s pra formar; s pra desfazer
+const ease=x=>x*x*(3-2*x);
+function moved(now){if(Math.hypot(L.mx-L.ax,L.my-L.ay)>JITTER){L.ax=L.mx;L.ay=L.my;L.moveT=now}}
+const DEBUG=/[?&]debug/.test(location.search);
+const dbg=m=>{if(!DEBUG)return;let d=$('#smokeDbg');if(!d){d=document.createElement('div');d.id='smokeDbg';d.style.cssText='position:fixed;left:8px;bottom:8px;z-index:9999;background:#000;color:#d2ff00;font:11px monospace;padding:6px 8px;max-width:90vw;white-space:pre-wrap';document.body.appendChild(d)}d.textContent=m};
 function baseR(){return clamp(innerWidth*.11,92,175)}
 function facePoint(){const b=inner.getBoundingClientRect(),h=hero.getBoundingClientRect();return [b.left-h.left+b.width*.47,b.top-h.top+b.height*.31]}
+function initLens(){const [fx,fy]=facePoint();L.x=L.mx=L.px=fx;L.y=L.my=L.py=fy;L.r=baseR();}
+hero.addEventListener('pointermove',e=>{if(e.pointerType!=='mouse')return;const h=hero.getBoundingClientRect();L.mx=e.clientX-h.left;L.my=e.clientY-h.top;L.user=true;moved(performance.now())});
+hero.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')L.user=false});
+// dedo: passivo, não trava a rolagem
+const onTouch=e=>{const t=e.touches[0];if(!t)return;const h=hero.getBoundingClientRect();L.mx=t.clientX-h.left;L.my=t.clientY-h.top;if(!L.user){L.x=L.px=L.mx;L.y=L.py=L.my}L.user=L.down=true;L.touchT=performance.now();moved(L.touchT)};
+hero.addEventListener('touchstart',onTouch,{passive:true});
+hero.addEventListener('touchmove',onTouch,{passive:true});
+const onLift=()=>{L.down=false;L.touchT=performance.now()};
+hero.addEventListener('touchend',onLift,{passive:true});
+hero.addEventListener('touchcancel',onLift,{passive:true});
+photo.addEventListener('contextmenu',e=>{if(L.down)e.preventDefault()}); // segurar o dedo mostra a lente, não o menu da imagem
 function drawRing(r){
   const s=r*2+40,c=s/2;let ticks='';
-  for(let i=0;i<72;i++){const a=i/72*Math.PI*2,l=i%6===0?9:4;ticks+=`<line x1="${c+Math.cos(a)*(r+4)}" y1="${c+Math.sin(a)*(r+4)}" x2="${c+Math.cos(a)*(r+4+l)}" y2="${c+Math.sin(a)*(r+4+l)}"/>`}
-  const k=r*.42,br=(x,y,sx,sy)=>`<path d="M${x} ${y+sy*k*.45}V${y}H${x+sx*k*.45}"/>`;
-  const o=r*.62;
+  for(let i=0;i<72;i++){const a=i/72*Math.PI*2,l=i%6===0?9:4,x=Math.cos(a),y=Math.sin(a);ticks+=`<line x1="${c+x*(r+5)}" y1="${c+y*(r+5)}" x2="${c+x*(r+5+l)}" y2="${c+y*(r+5+l)}"/>`}
   ring.setAttribute('width',s);ring.setAttribute('height',s);ring.setAttribute('viewBox',`0 0 ${s} ${s}`);
-  ring.innerHTML=`<g stroke="#282c20" fill="none" stroke-width="1.4"><circle cx="${c}" cy="${c}" r="${r}"/>${ticks}</g>
-   <g stroke="#d2ff00" fill="none" stroke-width="2.2">${br(c-o,c-o,1,1)}${br(c+o,c-o,-1,1)}${br(c-o,c+o,1,-1)}${br(c+o,c+o,-1,-1)}</g>
-   <g stroke="#d2ff00" stroke-width="1.6"><line x1="${c-7}" y1="${c}" x2="${c+7}" y2="${c}"/><line x1="${c}" y1="${c-7}" x2="${c}" y2="${c+7}"/></g>`;
-  hud.style.setProperty('--r',r+'px');
+  ring.innerHTML=`<g stroke="#282c20" fill="none" stroke-width="1.4"><circle cx="${c}" cy="${c}" r="${r}"/>${ticks}</g>`;
 }
-let ringR=0;
-function initLens(){const [fx,fy]=facePoint();L.x=L.mx=fx;L.y=L.my=fy;L.r=baseR();}
-hero.addEventListener('pointermove',e=>{if(e.pointerType!=='mouse')return;const h=hero.getBoundingClientRect();L.mx=e.clientX-h.left;L.my=e.clientY-h.top;L.user=true});
-hero.addEventListener('pointerleave',()=>{L.user=false});
-addEventListener('resize',()=>{L.r=baseR()});
-initLens();
+addEventListener('resize',()=>{L.r=baseR();drawRing(L.r);smoke&&smoke.size()});
+initLens();drawRing(L.r);
+
+const smoke=(()=>{
+  if(RM)return null;
+  const cv=document.createElement('canvas');cv.className='hero__smoke';cv.setAttribute('aria-hidden','true');
+  const gl=cv.getContext('webgl',{premultipliedAlpha:true,alpha:true,antialias:false})||cv.getContext('experimental-webgl');
+  if(!gl){dbg('sem WebGL: usando lente simples');return null}
+  const VS=`attribute vec2 p;varying vec2 vGl;varying vec2 vUv;void main(){vGl=p*.5+.5;vUv=vec2(vGl.x,1.-vGl.y);gl_Position=vec4(p,0.,1.);}`;
+  const PREC='#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n';
+  const NOISE=`float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+  float n(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),u.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),u.x),u.y);}
+  float fbm(vec2 p){float v0=0.,am=.5;for(int k=0;k<4;k++){v0+=am*n(p);p*=2.03;am*=.5;}return v0;}`;
+  // rastro: sobe devagar, ondula, apaga aos poucos; pincel em linha do ponto anterior ao atual
+  const FS_SIM=PREC+`varying vec2 vGl;varying vec2 vUv;uniform sampler2D prev;uniform vec2 a;uniform vec2 b;uniform float rad;uniform float str;uniform float t;uniform float dec;uniform float asp;uniform vec2 lc;uniform float lr;uniform float lk;${NOISE}
+  float seg(vec2 p,vec2 s0,vec2 s1){vec2 pa=p-s0,ba=s1-s0;float k=clamp(dot(pa,ba)/max(dot(ba,ba),1e-6),0.,1.);return length(pa-ba*k);}
+  void main(){vec2 w=vec2(fbm(vUv*3.+vec2(0.,t*.15))-.5,0.);vec2 g=vGl-vec2(w.x*.004,.0016);
+   float old=texture2D(prev,g).r;old=max(old*dec-.0035,0.);
+   vec2 q=vec2(vUv.x*asp,vUv.y);float d=seg(q,vec2(a.x*asp,a.y),vec2(b.x*asp,b.y));
+   float s=exp(-d*d/(rad*rad))*str;
+   float dl=length(q-vec2(lc.x*asp,lc.y));float disc=(1.-smoothstep(lr*.7,lr*1.05,dl))*.8*lk;
+   gl_FragColor=vec4(clamp(max(old+s,disc),0.,1.),0.,0.,1.);}`;
+  const FS_OUT=PREC+`varying vec2 vGl;varying vec2 vUv;uniform sampler2D trail;uniform sampler2D img;uniform float t;uniform float cover;uniform vec2 cc;uniform float asp;uniform vec2 lc;uniform float lr;uniform float lk;${NOISE}
+  void main(){float f=fbm(vUv*4.+vec2(t*.07,-t*.11));float f2=fbm(vUv*9.-vec2(0.,t*.2));
+   vec2 off=(vec2(f,f2)-.5)*.05;float m=texture2D(trail,vGl+off).r;
+   float v=m+(f-.5)*.45+(f2-.5)*.18;
+   vec2 ld=vec2((vUv.x-lc.x)*asp,vUv.y-lc.y);float dl=length(ld);
+   v=mix(v,clamp(.36+(lr-dl)*12.,0.,1.),lk);
+   float al=smoothstep(mix(.22,.34,lk),mix(.5,.38,lk),v);
+   float dc=length(vec2((vUv.x-cc.x)*asp,vUv.y-cc.y))+(f-.5)*.25;
+   float R=cover*1.9;float cv=1.-smoothstep(R-.12,R,dc);al=max(al,cv*step(.001,cover));
+   float rim=(smoothstep(.12,.22,v)-smoothstep(.22,.34,v))*(1.-cover)*mix(.55,.4,lk);
+   float q=clamp(dl/max(lr,1e-3),0.,1.);float edge=q*q*q*q*q*q*lk*step(dl,lr);
+   vec2 rf=ld/max(dl,1e-4)*edge*-.06*lr;vec3 c=texture2D(img,vUv+vec2(rf.x/asp,rf.y)).rgb;c*=1.-edge*.22;vec3 lime=vec3(.824,1.,0.);
+   float a2=clamp(al+rim,0.,1.);vec3 col=mix(lime,c,al/max(a2,1e-4));
+   gl_FragColor=vec4(col*a2,a2);}`;
+  function sh(type,src){const o=gl.createShader(type);gl.shaderSource(o,src);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS)){throw new Error(gl.getShaderInfoLog(o))}return o}
+  function prog(fs){const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,VS));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));gl.bindAttribLocation(p,0,'p');gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));const u={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const k=gl.getActiveUniform(p,i).name;u[k]=gl.getUniformLocation(p,k)}return {p,u}}
+  let sim,out;
+  try{sim=prog(FS_SIM);out=prog(FS_OUT)}catch(err){dbg('erro no shader: '+err.message);return null}
+  const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  const SW=176,SH=Math.round(176*1402/1122);
+  function tex(w,h,data){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,data||null);return t}
+  const T=[tex(SW,SH),tex(SW,SH)],F=T.map(t=>{const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);return f});
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  const imgT=tex(1,1,new Uint8Array([0,0,0,0]));let ready=false;
+  const load=()=>{gl.bindTexture(gl.TEXTURE_2D,imgT);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,full);ready=true;hero.classList.add('has-smoke');dbg('WebGL ok: fumaça ligada')};
+  full.complete&&full.naturalWidth?load():full.addEventListener('load',load,{once:true});
+  inner.appendChild(cv);
+  let W=0,H=0,i=0;
+  function size(){const r=inner.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.5);W=Math.max(2,Math.round(r.width*d));H=Math.max(2,Math.round(r.height*d));cv.width=W;cv.height=H}
+  size();
+  function frame(now,ax,ay,bx,by,rad,str,cover,ccx,ccy,lr,lk){
+    if(!ready)return;const t=(now-L.t0)/1000,dt=Math.min(.05,(now-L.last)/1000);
+    gl.viewport(0,0,SW,SH);gl.useProgram(sim.p);gl.bindFramebuffer(gl.FRAMEBUFFER,F[1-i]);
+    gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,T[i]);gl.uniform1i(sim.u.prev,0);
+    gl.uniform2f(sim.u.a,ax,ay);gl.uniform2f(sim.u.b,bx,by);gl.uniform1f(sim.u.rad,rad);gl.uniform1f(sim.u.str,str*dt*60);
+    gl.uniform1f(sim.u.t,t);gl.uniform1f(sim.u.dec,Math.pow(.972,dt*60));gl.uniform1f(sim.u.asp,1122/1402);gl.uniform2f(sim.u.lc,bx,by);gl.uniform1f(sim.u.lr,lr);gl.uniform1f(sim.u.lk,lk);
+    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);i=1-i;
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,W,H);gl.useProgram(out.p);
+    gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,T[i]);gl.uniform1i(out.u.trail,0);
+    gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,imgT);gl.uniform1i(out.u.img,1);
+    gl.uniform1f(out.u.t,t);gl.uniform1f(out.u.cover,cover);gl.uniform2f(out.u.cc,ccx,ccy);gl.uniform1f(out.u.asp,1122/1402);gl.uniform2f(out.u.lc,bx,by);gl.uniform1f(out.u.lr,lr);gl.uniform1f(out.u.lk,lk);
+    gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  }
+  return {frame,size};
+})();
 
 function renderLens(now){
   const h=hero.getBoundingClientRect(),b=inner.getBoundingClientRect();
-  if(!L.user){const [fx,fy]=facePoint(),t=(now-L.t0)/1000;L.mx=fx+Math.sin(t*.55)*b.width*.16;L.my=fy+Math.sin(t*.9+1)*b.height*.08}
-  L.x=lerp(L.x,L.mx,.11);L.y=lerp(L.y,L.my,.11);
-  const e=gsap.parseEase('power2.inOut')(L.p);
-  const pcx=b.left-h.left+b.width/2,pcy=b.top-h.top+b.height/2;
-  const cx=lerp(L.x,pcx,e),cy=lerp(L.y,pcy,e);
-  const cover=Math.hypot(b.width,b.height);
-  const r=lerp(L.r,cover,e);
-  full.style.clipPath=`circle(${r}px at ${cx-(b.left-h.left)}px ${cy-(b.top-h.top)}px)`;
-  const rr=Math.round(L.r);if(rr!==ringR){ringR=rr;drawRing(rr)}
-  hud.style.transform=`translate(${cx}px,${cy}px)`;
+  const dt=Math.min(.05,(now-L.last)/1000);
+  if(!L.down&&L.touchT&&now-L.touchT>1400){L.user=false;L.touchT=0}
+  let want=false,rest=0;
+  if(L.user){want=now-L.moveT>STILL;L.ac=0}
+  else{ // automático: ~4,5s de fumaça passeando, ~2,5s de lente parada no rosto
+    L.ac=(L.ac+dt)%7;rest=ease(clamp((L.ac-3.9)/.7,0,1))*(1-ease(clamp((L.ac-6.7)/.3,0,1)));
+    L.at+=dt*(1-rest);want=L.ac>4.5&&L.ac<6.8;
+    const [fx,fy]=facePoint(),t=L.at;
+    L.mx=lerp(fx+Math.sin(t*.55)*b.width*.22+Math.sin(t*1.3)*b.width*.05,fx,rest);L.my=lerp(fy+Math.sin(t*.9+1)*b.height*.12,fy,rest)}
+  // no toque a lente sobe um pouco pra não ficar embaixo do dedo
+  const ty=L.my-(L.touchT?L.r*.85*ease(L.k):0);
+  L.px=L.x;L.py=L.y;const f=1-Math.pow(.86,dt*60);L.x=lerp(L.x,L.mx,f);L.y=lerp(L.y,ty,f);
+  const inX=L.x-(b.left-h.left),inY=L.y-(b.top-h.top);
+  want=want&&L.p<.02&&inX>0&&inX<b.width&&inY>0&&inY<b.height;
+  L.k=clamp(L.k+(want?dt/FORM:-dt/MELT),0,1);
+  const lk=ease(L.k);
+  const e=window.gsap?gsap.parseEase('power2.inOut')(L.p):L.p;
+  const ox=b.left-h.left,oy=b.top-h.top;
   hud.style.opacity=String(clamp(1-L.p*3,0,1));
-  // paralaxe
   if(FINE&&!RM){const nx=(L.mx/h.width-.5),ny=(L.my/h.height-.5);
     inner.style.transform=`translate(${-nx*14}px,${-ny*8}px)`;
     giant.style.translate=`${nx*22}px ${ny*10}px`}
+  if(smoke){
+    if(h.bottom<0||h.top>innerHeight){L.last=now;return}
+    const sp=Math.hypot(L.x-L.px,L.y-L.py);
+    const rad=clamp(.07+sp/b.width*.9,.07,.16)*(L.user?1:.85);
+    const str=(L.user?.55:.32)*(1-lk);
+    const R=L.r*(.62+.38*lk+.05*Math.sin(L.k*Math.PI)); // nasce menor e passa um tico do tamanho antes de assentar
+    ring.style.transform=`translate(${L.x-L.r-20}px,${L.y-L.r-20}px) scale(${R/L.r}) rotate(${(1-lk)*-50}deg)`;
+    ring.style.opacity=String(clamp((lk-.45)/.55,0,1)*clamp(1-L.p*6,0,1));
+    smoke.frame(now,(L.px-ox)/b.width,(L.py-oy)/b.height,(L.x-ox)/b.width,(L.y-oy)/b.height,rad,str,e,(L.x-ox)/b.width,(L.y-oy)/b.height,R/b.height,lk);
+    L.last=now;return;
+  }
+  // sem WebGL: lente simples sem anel
+  const pcx=ox+b.width/2,pcy=oy+b.height/2;
+  const cx=lerp(L.x,pcx,e),cy=lerp(L.y,pcy,e);
+  const r=lerp(L.r,Math.hypot(b.width,b.height),e);
+  L.last=now;
+  full.style.clipPath=`circle(${r}px at ${cx-ox}px ${cy-oy}px)`;
 }
 let frame=0;
 function tick(now){frame++;
@@ -528,7 +630,7 @@ function tick(now){frame++;
 
 /* ---------- GSAP ---------- */
 if(!window.gsap){ // sem libs: mostra tudo parado
-  drawRing(Math.round(L.r));(function loop(n){tick(n);requestAnimationFrame(loop)})(performance.now());return;}
+  (function loop(n){tick(n);requestAnimationFrame(loop)})(performance.now());return;}
 gsap.registerPlugin(ScrollTrigger,SplitText);
 gsap.ticker.add(()=>tick(performance.now()));
 
